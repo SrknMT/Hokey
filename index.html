@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Hava Hokeyi</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#0d2a4a}
+canvas{display:block;width:100%;height:100%;touch-action:none;-webkit-user-select:none;user-select:none}
+#lobby{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:20px;background:#0d2a4a;color:#fff;font:20px system-ui;text-align:center;padding:24px}
+#lobby input,#lobby button{font:24px system-ui;padding:12px;width:220px;box-sizing:border-box;text-align:center;border-radius:8px;border:0}
+</style>
+</head>
+<body>
+<canvas></canvas>
+<div id="lobby"><div id="info">Bir telefon oyun kurar, diğeri kodu yazıp katılır.</div>
+<button id="host">Oyun kur</button><input id="code" inputmode="numeric" placeholder="Kod"><button id="join">Katıl</button></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const c=document.querySelector('canvas'),g=c.getContext('2d');
+let k=1,ox=0,oy=0,pads,ball,sc,win,last=0,acc=0;
+const touch=new Map();
+let me=0,conn=null;
+const $=id=>document.getElementById(id),PRE='havahokeyi-serkan-';
+function say(t){$('info').textContent=t;$('lobby').style.display='flex'}
+function link(cn){conn=cn;
+ cn.on('open',()=>{reset();$('lobby').style.display='none'});
+ cn.on('data',d=>{if(me){pads.forEach((p,i)=>Object.assign(p,d.p[i]));ball=d.b;sc=d.sc;win=d.win}
+  else if(d.again){if(win>=0)reset()}else aim(1,d)});
+ cn.on('close',()=>say('Bağlantı koptu. Sayfayı yenileyin.'))}
+function start(host){
+ me=host?0:1;const n=host?String(Math.floor(1000+Math.random()*9000)):$('code').value.trim();
+ if(!n)return say('Önce kodu yazın.');
+ $('host').disabled=$('join').disabled=true;say('Bağlanıyor…');
+ const peer=host?new Peer(PRE+n):new Peer();
+ peer.on('open',()=>{if(host)say('Kodunuz: '+n+'. Rakip bekleniyor…');else link(peer.connect(PRE+n))});
+ if(host)peer.on('connection',cn=>{if(conn)cn.close();else link(cn)});
+ peer.on('error',()=>say('Bağlanılamadı. Sayfayı yenileyip tekrar deneyin.'))}
+$('host').onclick=()=>start(true);$('join').onclick=()=>start(false);
+function serve(to){ball={x:200,y:to?260:440,vx:0,vy:0}}
+function reset(){pads=[{x:200,y:600},{x:200,y:100}].map(p=>({...p,tx:p.x,ty:p.y}));sc=[0,0];win=-1;touch.clear();serve(0)}
+function size(){const r=devicePixelRatio||1;c.width=c.clientWidth*r;c.height=c.clientHeight*r;
+ k=Math.min(c.width/400,c.height/700);ox=(c.width-400*k)/2;oy=(c.height-700*k)/2}
+function pos(e){const b=c.getBoundingClientRect(),r=devicePixelRatio||1;
+ const x=((e.clientX-b.left)*r-ox)/k,y=((e.clientY-b.top)*r-oy)/k;
+ return me?{x:400-x,y:700-y}:{x,y}}
+function aim(i,p){const q=pads[i];q.tx=Math.min(368,Math.max(32,p.x));
+ q.ty=Math.min(i?318:668,Math.max(i?32:382,p.y))}
+function input(e){if(!conn||!conn.open)return;if(me)conn.send(pos(e));else aim(0,pos(e))}
+c.addEventListener('pointerdown',e=>{e.preventDefault();if(win>=0){if(me)conn&&conn.send({again:1});else reset();return}
+ touch.set(e.pointerId,1);input(e)});
+c.addEventListener('pointermove',e=>{if(touch.has(e.pointerId))input(e)});
+['pointerup','pointercancel'].forEach(t=>c.addEventListener(t,e=>touch.delete(e.pointerId)));
+document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+function step(){
+ if(win>=0)return;
+ const old=pads.map(p=>({x:p.x,y:p.y})),N=8;
+ for(let n=1;n<=N;n++){
+  pads.forEach((p,i)=>{p.x=old[i].x+(p.tx-old[i].x)*n/N;p.y=old[i].y+(p.ty-old[i].y)*n/N});
+  ball.x+=ball.vx/N;ball.y+=ball.vy/N;
+  pads.forEach((p,i)=>{const dx=ball.x-p.x,dy=ball.y-p.y,d=Math.hypot(dx,dy)||1;if(d>=50)return;
+   const nx=dx/d,ny=dy/d;ball.x=p.x+nx*50;ball.y=p.y+ny*50;
+   const rel=(ball.vx-(p.tx-old[i].x))*nx+(ball.vy-(p.ty-old[i].y))*ny;
+   if(rel<0){ball.vx-=1.9*rel*nx;ball.vy-=1.9*rel*ny}});
+  if(ball.x<18){ball.x=18;ball.vx=Math.abs(ball.vx)}
+  if(ball.x>382){ball.x=382;ball.vx=-Math.abs(ball.vx)}
+  const goal=ball.x>130&&ball.x<270;
+  if(!goal&&ball.y<18){ball.y=18;ball.vy=Math.abs(ball.vy)}
+  if(!goal&&ball.y>682){ball.y=682;ball.vy=-Math.abs(ball.vy)}
+  if(ball.y<-18||ball.y>718){const s=ball.y<0?0:1;if(++sc[s]>=7)win=s;serve(1-s);break}
+ }
+ const v=Math.hypot(ball.vx,ball.vy);if(v>20){ball.vx*=20/v;ball.vy*=20/v}
+ ball.vx*=.995;ball.vy*=.995;
+}
+function disc(p,r,col){g.fillStyle=col;g.beginPath();g.arc(p.x,p.y,r,0,7);g.fill()}
+function label(t,i,y,sz){g.save();g.translate(200,350);if(i)g.rotate(Math.PI);
+ g.font='bold '+sz+'px system-ui';g.textAlign='center';g.fillText(t,0,y);g.restore()}
+function draw(t){
+ requestAnimationFrame(draw);
+ acc+=Math.min(100,t-last);last=t;
+ while(acc>=1000/60){if(!me&&conn&&conn.open){step();conn.send({p:pads.map(p=>({x:p.x,y:p.y})),b:ball,sc,win})}acc-=1000/60}
+ g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,c.width,c.height);g.setTransform(k,0,0,k,ox,oy);
+ if(me){g.translate(400,700);g.rotate(Math.PI)}
+ g.fillStyle='#e8f4fb';g.fillRect(0,0,400,700);
+ g.strokeStyle='#d7385e';g.lineWidth=4;g.beginPath();g.moveTo(0,350);g.lineTo(400,350);g.moveTo(260,350);g.arc(200,350,60,0,7);g.stroke();
+ g.fillStyle='#0d2a4a';g.fillRect(130,0,140,10);g.fillRect(130,690,140,10);
+ [0,1].forEach(i=>{g.fillStyle='#0d2a4a';label(sc[i],i,110,48)});
+ disc(pads[0],32,'#d7385e');disc(pads[0],13,'#a5213f');disc(pads[1],32,'#1769aa');disc(pads[1],13,'#0d4a7c');disc(ball,18,'#17202a');
+ if(win>=0){g.fillStyle='rgba(13,42,74,.85)';g.fillRect(0,230,400,240);g.fillStyle='#fff';
+  [0,1].forEach(i=>label(win==i?'Kazandın!':'Kaybettin',i,60,36));label('Dokun, tekrar oyna',me,105,18)}
+}
+new ResizeObserver(size).observe(c);size();reset();requestAnimationFrame(draw);
+</script>
+</body>
+</html>
